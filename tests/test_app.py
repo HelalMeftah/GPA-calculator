@@ -1,0 +1,38 @@
+import unittest
+from app import app, calculate_gpa
+
+class GpaCalculatorTests(unittest.TestCase):
+    def setUp(self):
+        self.client = app.test_client()
+
+    def test_weighted_average(self):
+        result = calculate_gpa(5, [
+            {"name": "Math", "grade": 4, "weight": 3},
+            {"name": "IT", "grade": 5, "weight": 2},
+        ])
+        self.assertEqual(result["gpa"], 4.4)
+        self.assertEqual(result["total_hours"], 5)
+
+    def test_rejects_grade_above_scale(self):
+        with self.assertRaises(ValueError):
+            calculate_gpa(4, [{"name": "Math", "grade": 5, "weight": 3}])
+
+    def test_target_calculation(self):
+        response = self.client.post("/api/target", json={
+            "scale": 5, "current_gpa": 3, "completed_hours": 60,
+            "target_gpa": 4, "remaining_hours": 60
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["required"], 5)
+
+    def test_what_if_projection(self):
+        response = self.client.post("/api/what-if", json={
+            "scale": 5,
+            "courses": [{"name": "Math", "grade": 3, "weight": 3}],
+            "changes": [{"index": 0, "grade": 5}]
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["projected_gpa"], 5)
+
+if __name__ == "__main__":
+    unittest.main()
