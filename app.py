@@ -1,145 +1,179 @@
 from flask import Flask, request, jsonify, render_template_string
+import math
 
 app = Flask(__name__)
-SCALES = {4, 5, 100}
-MAX_COURSES = 20
+ALLOWED_SCALES = {4, 5, 100}
+MAX_COURSES = 30
 
-def status(percent):
-    levels = [
-        (90, "ممتاز", "🏆", "#10b981"),
-        (80, "جيد جدًا", "🌟", "#22c55e"),
-        (70, "جيد", "👍", "#f59e0b"),
-        (60, "مقبول", "💪", "#f97316"),
-        (0, "يحتاج تحسين", "📚", "#ef4444"),
-    ]
-    for threshold, label, emoji, color in levels:
-        if percent >= threshold:
-            return {"label": label, "emoji": emoji, "color": color}
+def number(value, label):
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("قيمة " + label + " غير صحيحة.")
+    if not math.isfinite(result):
+        raise ValueError("قيمة " + label + " غير صحيحة.")
+    return result
 
-def calculate(scale, courses):
-    if scale not in SCALES:
-        raise ValueError("مقياس المعدل غير مدعوم.")
+def grade_status(percent):
+    if percent >= 90: return {"label": "ممتاز", "emoji": "🏆"}
+    if percent >= 80: return {"label": "جيد جدًا", "emoji": "✨"}
+    if percent >= 70: return {"label": "جيد", "emoji": "👍"}
+    if percent >= 60: return {"label": "مقبول", "emoji": "💪"}
+    return {"label": "يحتاج تحسين", "emoji": "📚"}
+
+def calculate_gpa(scale, courses):
+    scale = int(scale)
+    if scale not in ALLOWED_SCALES:
+        raise ValueError("اختر مقياسًا من 4 أو 5 أو 100.")
     if not isinstance(courses, list) or not 1 <= len(courses) <= MAX_COURSES:
-        raise ValueError(f"أدخل من مادة واحدة إلى {MAX_COURSES} مادة.")
-    total_points = total_hours = 0.0
+        raise ValueError("أدخل من مادة واحدة إلى " + str(MAX_COURSES) + " مادة.")
+    points = hours_total = 0.0
     clean = []
-    for item in courses:
-        name = str(item.get("name", "")).strip()[:50] or "مادة بدون اسم"
-        grade, hours = float(item["grade"]), float(item["weight"])
+    for index, course in enumerate(courses, 1):
+        if not isinstance(course, dict):
+            raise ValueError("بيانات المادة غير صحيحة.")
+        name = str(course.get("name", "")).strip()[:80] or ("المادة " + str(index))
+        grade = number(course.get("grade"), "الدرجة")
+        hours = number(course.get("weight", course.get("hours")), "الساعات")
         if not 0 <= grade <= scale:
-            raise ValueError(f"درجة {name} يجب أن تكون بين 0 و {scale}.")
+            raise ValueError("درجة " + name + " يجب أن تكون بين 0 و " + str(scale) + ".")
         if not 0 < hours <= 30:
-            raise ValueError("ساعات المادة يجب أن تكون أكبر من صفر ولا تتجاوز 30.")
-        total_points += grade * hours
-        total_hours += hours
+            raise ValueError("ساعات " + name + " يجب أن تكون أكبر من صفر ولا تتجاوز 30.")
+        points += grade * hours
+        hours_total += hours
         clean.append({"name": name, "grade": grade, "weight": hours})
-    gpa = total_points / total_hours
+    gpa = points / hours_total
     percent = gpa / scale * 100
     return {"gpa": round(gpa, 2), "scale": scale, "percent": round(percent, 1),
-            "total_hours": total_hours, "courses": clean, "status": status(percent)}
+            "total_hours": round(hours_total, 2), "courses": clean,
+            "status": grade_status(percent),
+            "best_course": max(clean, key=lambda item: item["grade"])["name"],
+            "needs_attention": [c["name"] for c in clean if c["grade"] / scale * 100 < 60]}
 
 @app.get("/")
 def home():
     return render_template_string(PAGE)
 
+@app.get("/api/health")
+def health():
+    return jsonify(status="ok", version="2.0")
+
 @app.post("/api/calculate")
 def api_calculate():
     data = request.get_json(silent=True) or {}
     try:
-        return jsonify(calculate(int(data.get("scale")), data.get("courses")))
-    except (ValueError, TypeError, KeyError) as exc:
-        return jsonify(error=str(exc) or "تحقق من البيانات المدخلة."), 400
+        return jsonify(calculate_gpa(data.get("scale", 5), data.get("courses")))
+    except (ValueError, TypeError) as exc:
+        return jsonify(error=str(exc)), 400
 
 @app.post("/api/cumulative")
 def api_cumulative():
     data = request.get_json(silent=True) or {}
     try:
-        scale = int(data["scale"])
-        old_gpa, old_hours = float(data["previous_gpa"]), float(data["previous_hours"])
-        term_gpa, term_hours = float(data["semester_gpa"]), float(data["semester_hours"])
-        if scale not in SCALES or not (0 <= old_gpa <= scale and 0 <= term_gpa <= scale):
-            raise ValueError()
+        scale = int(data.get("scale", 5))
+        old = number(data.get("previous_gpa"), "المعدل السابق")
+        old_hours = number(data.get("previous_hours"), "الساعات السابقة")
+        term = number(data.get("semester_gpa"), "معدل الفصل")
+        term_hours = number(data.get("semester_hours"), "ساعات الفصل")
+        if scale not in ALLOWED_SCALES or not (0 <= old <= scale and 0 <= term <= scale):
+            raise ValueError("تأكد من صحة المعدلات ومقياس المعدل.")
         if old_hours < 0 or term_hours <= 0:
-            raise ValueError()
+            raise ValueError("ساعات الفصل يجب أن تكون أكبر من صفر.")
         total = old_hours + term_hours
-        result = (old_gpa * old_hours + term_gpa * term_hours) / total
-        return jsonify(gpa=round(result, 2), hours=total, percent=round(result / scale * 100, 1))
-    except (ValueError, TypeError, KeyError):
-        return jsonify(error="أدخل مقياسًا ومعدلات وساعات صحيحة."), 400
+        gpa = (old * old_hours + term * term_hours) / total
+        return jsonify(gpa=round(gpa, 2), hours=round(total, 2),
+                       percent=round(gpa / scale * 100, 1), scale=scale)
+    except (ValueError, TypeError) as exc:
+        return jsonify(error=str(exc)), 400
 
 @app.post("/api/target")
 def api_target():
     data = request.get_json(silent=True) or {}
     try:
-        scale = int(data["scale"])
-        current, done = float(data["current_gpa"]), float(data["completed_hours"])
-        target, remaining = float(data["target_gpa"]), float(data["remaining_hours"])
-        if scale not in SCALES or not (0 <= current <= scale and 0 <= target <= scale):
-            raise ValueError()
+        scale = int(data.get("scale", 5))
+        current = number(data.get("current_gpa"), "المعدل الحالي")
+        done = number(data.get("completed_hours"), "الساعات المنجزة")
+        target = number(data.get("target_gpa"), "المعدل المستهدف")
+        remaining = number(data.get("remaining_hours"), "الساعات المتبقية")
+        if scale not in ALLOWED_SCALES or not (0 <= current <= scale and 0 <= target <= scale):
+            raise ValueError("المعدلات يجب أن تكون ضمن المقياس المختار.")
         if done <= 0 or remaining <= 0:
-            raise ValueError()
+            raise ValueError("الساعات المنجزة والمتبقية يجب أن تكون أكبر من صفر.")
         required = (target * (done + remaining) - current * done) / remaining
-        return jsonify(required=round(required, 2), possible=required <= scale, already=required <= 0)
-    except (ValueError, TypeError, KeyError):
-        return jsonify(error="تحقق من المعدلات والساعات المدخلة."), 400
+        return jsonify(required=round(required, 2), possible=required <= scale,
+                       already=required <= 0, scale=scale)
+    except (ValueError, TypeError) as exc:
+        return jsonify(error=str(exc)), 400
 
-PAGE = """
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>حاسبة المعدل الأكاديمي</title>
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+@app.post("/api/what-if")
+def api_what_if():
+    data = request.get_json(silent=True) or {}
+    try:
+        courses = data.get("courses", [])
+        updated = [dict(c) for c in courses]
+        for change in data.get("changes", []):
+            index = int(change.get("index", -1))
+            if index < 0 or index >= len(updated):
+                raise ValueError("المادة المحددة غير موجودة.")
+            updated[index]["grade"] = change.get("grade")
+        before = calculate_gpa(data.get("scale", 5), courses)
+        after = calculate_gpa(data.get("scale", 5), updated)
+        return jsonify(current_gpa=before["gpa"], projected_gpa=after["gpa"],
+                       difference=round(after["gpa"] - before["gpa"], 2))
+    except (ValueError, TypeError) as exc:
+        return jsonify(error=str(exc)), 400
+
+PAGE = r"""<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#171c32"><title>GradeFlow | إدارة المعدل</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#eef2ff;--card:#fff;--ink:#1e1b4b;--muted:#64748b;--accent:#6366f1}
-*{box-sizing:border-box}body{margin:0;padding:28px 14px;background:linear-gradient(135deg,var(--bg),#fdf2f8,#ecfeff);font-family:Cairo,sans-serif;color:var(--ink)}
-body.dark{--bg:#111827;--card:#1f2937;--ink:#f9fafb;--muted:#cbd5e1;background:#111827}
-main{max-width:850px;margin:auto}header{text-align:center;margin-bottom:22px}h1{color:var(--accent)}
-.card{background:var(--card);padding:22px;border-radius:20px;margin:16px 0;box-shadow:0 12px 35px #6366f122}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}input,button{font:inherit;padding:11px;border-radius:12px;border:1px solid #cbd5e1}
-input{width:100%;background:var(--card);color:var(--ink)}button{cursor:pointer;background:var(--accent);color:white;border:0;margin:4px}
-.course{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;margin:8px 0}
-.actions{display:flex;flex-wrap:wrap;gap:5px}.muted{color:var(--muted)}#result{font-size:20px;font-weight:bold}
-@media(max-width:600px){.course{grid-template-columns:1fr 1fr}.course input:first-child{grid-column:span 2}.grid{grid-template-columns:1fr}}
-</style></head><body><main>
-<header><div style="font-size:42px">🎓</div><h1>حاسبة المعدل الأكاديمي</h1><p class="muted">احسب معدلك، تابع تقدمك، وخطط لهدفك الدراسي</p>
-<button id="theme">🌙 الوضع الليلي</button></header>
-<section class="card"><h2>المواد والدرجات</h2><div class="grid">
-<button data-scale="4">من 4</button><button data-scale="5">من 5</button><button data-scale="100">من 100</button></div>
-<div id="courses"></div><div class="actions"><button id="add">＋ إضافة مادة</button><button id="save">حفظ المواد</button><button id="load">استعادة المواد</button><button id="export">تصدير CSV</button></div>
-<button id="calc">احسب المعدل</button><p id="error" style="color:#dc2626"></p><div id="result"></div></section>
-<section class="card"><h2>حساب المعدل التراكمي</h2><div class="grid">
-<input id="oldGpa" type="number" placeholder="المعدل السابق"><input id="oldHours" type="number" placeholder="الساعات السابقة">
-<input id="termGpa" type="number" placeholder="معدل الفصل"><input id="termHours" type="number" placeholder="ساعات الفصل"></div>
-<button id="cumulative">احسب التراكمي</button><p id="cumResult"></p></section>
-<section class="card"><h2>مخطط الهدف الأكاديمي</h2><div class="grid">
-<input id="current" type="number" placeholder="معدلك الحالي"><input id="done" type="number" placeholder="الساعات المنجزة">
-<input id="target" type="number" placeholder="المعدل المستهدف"><input id="remaining" type="number" placeholder="الساعات المتبقية"></div>
-<button id="goal">احسب المعدل المطلوب</button><p id="goalResult"></p></section>
-<section class="card"><h2>سجل آخر 10 حسابات</h2><div id="history" class="muted"></div><button id="clear">مسح السجل</button></section>
-</main><script>
-let scale=5;const list=document.querySelector('#courses');
-function addRow(n='',g='',w=''){if(list.children.length>=20)return;const d=document.createElement('div');d.className='course';
-d.innerHTML='<input class="name" placeholder="اسم المادة"><input class="grade" type="number" placeholder="الدرجة" min="0"><input class="weight" type="number" placeholder="الساعات" min=".5"><button class="remove">×</button>';
-d.querySelector('.name').value=n;d.querySelector('.grade').value=g;d.querySelector('.weight').value=w;
-d.querySelector('.remove').onclick=()=>d.remove();list.append(d)}
-function rows(){return [...list.children].map(x=>({name:x.querySelector('.name').value,grade:x.querySelector('.grade').value,weight:x.querySelector('.weight').value}))}
-function history(){const h=JSON.parse(localStorage.getItem('gpa-history')||'[]');document.querySelector('#history').innerHTML=h.map(x=>x.date+' — '+x.gpa+'/'+x.scale).join('<br>')||'لا يوجد سجل بعد'}
-async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
-document.querySelectorAll('[data-scale]').forEach(b=>b.onclick=()=>{scale=+b.dataset.scale;document.querySelectorAll('.grade').forEach(x=>x.max=scale);document.querySelectorAll('[data-scale]').forEach(x=>x.style.opacity=x===b?'1':'.65')});
-document.querySelector('#add').onclick=()=>addRow();
-document.querySelector('#calc').onclick=async()=>{try{const r=await post('/api/calculate',{scale,courses:rows()});document.querySelector('#error').textContent='';
-document.querySelector('#result').textContent='المعدل: '+r.gpa+'/'+scale+' — '+r.status.label+' — النسبة '+r.percent+'%';
-const h=JSON.parse(localStorage.getItem('gpa-history')||'[]');h.unshift({gpa:r.gpa,scale,date:new Date().toLocaleString('ar-SA')});localStorage.setItem('gpa-history',JSON.stringify(h.slice(0,10)));history()
-}catch(e){document.querySelector('#error').textContent=e.message}};
-document.querySelector('#save').onclick=()=>{localStorage.setItem('gpa-courses',JSON.stringify({scale,courses:rows()}));alert('تم حفظ المواد على هذا الجهاز')};
-document.querySelector('#load').onclick=()=>{const x=JSON.parse(localStorage.getItem('gpa-courses')||'null');if(!x)return alert('لا توجد بيانات محفوظة');scale=x.scale;list.innerHTML='';x.courses.forEach(c=>addRow(c.name,c.grade,c.weight))};
-document.querySelector('#export').onclick=()=>{const csv=['اسم المادة,الدرجة,الساعات',...rows().map(x=>[x.name,x.grade,x.weight].map(v=>'"'+String(v).replaceAll('"','""')+'"').join(','))].join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download='gpa-courses.csv';a.click();URL.revokeObjectURL(a.href)};
-document.querySelector('#theme').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('gpa-theme',document.body.classList.contains('dark')?'dark':'light')};
-document.querySelector('#cumulative').onclick=async()=>{try{const r=await post('/api/cumulative',{scale,previous_gpa:oldGpa.value,previous_hours:oldHours.value,semester_gpa:termGpa.value,semester_hours:termHours.value});cumResult.textContent='المعدل التراكمي: '+r.gpa+'/'+scale+' — مجموع الساعات: '+r.hours}catch(e){cumResult.textContent=e.message}};
-document.querySelector('#goal').onclick=async()=>{try{const r=await post('/api/target',{scale,current_gpa:current.value,completed_hours:done.value,target_gpa:target.value,remaining_hours:remaining.value});goalResult.textContent=r.already?'وصلت إلى هدفك بالفعل':r.possible?'المعدل المطلوب: '+r.required+'/'+scale:'الهدف غير ممكن ضمن الساعات المتبقية'}catch(e){goalResult.textContent=e.message}};
-document.querySelector('#clear').onclick=()=>{localStorage.removeItem('gpa-history');history()};
-if(localStorage.getItem('gpa-theme')==='dark')document.body.classList.add('dark');addRow('البرمجة','','3');addRow('الرياضيات','','3');history();
-</script></body></html>
-"""
+:root{--bg:#f4f6fb;--surface:#fff;--surface2:#f8fafc;--ink:#172033;--muted:#7b8497;--line:#e7eaf1;--primary:#6558e8;--shadow:0 12px 35px #1c274610}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans Arabic",sans-serif;font-size:14px;line-height:1.7}body.dark{--bg:#101522;--surface:#192132;--surface2:#202b3e;--ink:#f1f4fb;--muted:#a0abc0;--line:#2d394d;--shadow:0 12px 35px #0003}
+button,input,select{font:inherit}button{cursor:pointer;border:0}.layout{display:grid;grid-template-columns:235px minmax(0,1fr);min-height:100vh}.sidebar{background:#171c32;color:#fff;padding:26px 17px;display:flex;flex-direction:column;gap:30px}.brand{display:flex;align-items:center;gap:12px;padding:0 8px}.mark{width:42px;height:42px;border-radius:14px;background:linear-gradient(135deg,#8a7cff,#5547cf);display:grid;place-items:center;font-size:22px}.brand strong{font-size:18px}.brand small{display:block;color:#a8aec6;font-size:11px}.nav-label{font-size:11px;color:#858da9;padding:0 12px;margin-bottom:8px}.nav{display:grid;gap:6px}.nav button{display:flex;gap:12px;width:100%;text-align:right;color:#b8bfd3;background:transparent;padding:12px;border-radius:12px}.nav button.active,.nav button:hover{background:#292f4d;color:white}.side-note{margin-top:auto;padding:15px;border:1px solid #343b5a;border-radius:15px;color:#c5cbe0;font-size:12px}.side-note b{display:block;color:#fff}
+main{padding:30px clamp(15px,4vw,48px);max-width:1450px;width:100%;margin:auto}.topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:25px}.eyebrow{color:var(--primary);font-weight:700;font-size:12px}.topbar h1{font-size:25px;margin:2px 0}.actions{display:flex;gap:8px}.iconbtn{background:var(--surface);border:1px solid var(--line);color:var(--ink);width:42px;height:42px;border-radius:13px}.page{display:none}.page.active{display:block}.welcome{display:flex;justify-content:space-between;align-items:center;background:linear-gradient(110deg,#5145c9,#796cf0);color:#fff;border-radius:20px;padding:22px 27px;margin-bottom:18px}.welcome h2{font-size:20px;margin:0 0 4px}.welcome p{margin:0;color:#e5e2ff}.welcome span{font-size:42px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:17px}.stat,.panel{background:var(--surface);border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow)}.stat{padding:17px}.stathead{color:var(--muted);font-size:12px}.statvalue{font-size:27px;font-weight:700;margin-top:8px}.sub{color:var(--muted);font-size:11px}.columns{display:grid;grid-template-columns:1.35fr .85fr;gap:15px}.panel{padding:19px;margin-bottom:15px}.panelhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}.panel h3{font-size:16px;margin:0}.muted{color:var(--muted)}.small{font-size:12px}.progress{display:flex;align-items:center;gap:18px}.ring{--p:0;width:108px;height:108px;border-radius:50%;background:conic-gradient(var(--primary) calc(var(--p)*1%),var(--line) 0);display:grid;place-items:center;flex:none}.ring:before{content:"";grid-area:1/1;width:82px;height:82px;background:var(--surface);border-radius:50%}.ring span{grid-area:1/1;z-index:1;font-size:21px;font-weight:700}.bars{display:grid;gap:12px}.barrow{display:grid;grid-template-columns:105px 1fr 38px;align-items:center;gap:9px;font-size:12px}.track{height:8px;background:var(--surface2);border-radius:20px;overflow:hidden}.fill{height:100%;background:linear-gradient(90deg,#6558e8,#9b91ff);border-radius:20px}
+.btn{padding:10px 15px;border-radius:11px;font-weight:600;background:var(--primary);color:white}.btn.secondary{background:var(--surface2);border:1px solid var(--line);color:var(--ink)}.btn.danger{background:#fff0f1;color:#c74453}.field{display:grid;gap:6px}.field label{font-size:12px;color:var(--muted);font-weight:600}.field input,.field select,.course-table input,.siminput{width:100%;background:var(--surface2);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:10px;outline:none}.field input:focus,.course-table input:focus{border-color:var(--primary)}.formgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:13px}.result{padding:14px;border-radius:12px;background:var(--surface2);margin-top:14px;min-height:48px}.result strong{font-size:20px;color:var(--primary)}.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.course-table{width:100%;border-collapse:collapse}.course-table th{text-align:right;color:var(--muted);font-size:11px;padding:10px;border-bottom:1px solid var(--line)}.course-table td{padding:9px;border-bottom:1px solid var(--line)}.course-table .name{max-width:240px}.course-table .remove{background:transparent;color:#df5b68;font-size:18px}.empty{text-align:center;padding:25px;color:var(--muted)}.error{color:#df5b68;font-size:12px;margin-top:8px}.notice{font-size:12px;color:var(--muted)}.hidden{display:none!important}
+@media(max-width:1000px){.stats{grid-template-columns:repeat(2,1fr)}.columns{grid-template-columns:1fr}}@media(max-width:700px){.layout{display:block}.sidebar{padding:10px 13px;gap:10px;position:sticky;top:0;z-index:10}.mark{width:34px;height:34px}.brand strong{font-size:15px}.nav-label,.side-note{display:none}.nav{display:flex;overflow:auto}.nav button{white-space:nowrap;width:auto;padding:8px 10px;font-size:12px}.main{padding:18px 12px}.topbar h1{font-size:21px}.welcome{padding:17px}.welcome span{font-size:30px}.stats{gap:8px}.stat{padding:12px}.statvalue{font-size:22px}.progress{gap:12px}.ring{width:90px;height:90px}.ring:before{width:68px;height:68px}.formgrid{grid-template-columns:1fr 1fr}.course-table{font-size:12px}.course-table th,.course-table td{padding:6px 3px}}@media print{.sidebar,.actions,.toolbar,.btn{display:none!important}.layout{display:block}.main{padding:0}.page{display:block!important}.panel,.stat{box-shadow:none;break-inside:avoid}body{background:white}}
+</style></head><body><div class="layout">
+<aside class="sidebar"><div class="brand"><div class="mark">✦</div><div><strong>GradeFlow</strong><small>Academic companion</small></div></div>
+<div><div class="nav-label">القائمة الرئيسية</div><nav class="nav"><button class="active" data-page="dashboard">▦ لوحة التحكم</button><button data-page="courses">▤ المواد والدرجات</button><button data-page="planner">◎ مخطط الهدف</button><button data-page="whatif">⌁ ماذا لو؟</button></nav></div>
+<div class="side-note"><b>خطوة كل يوم تصنع فرقًا</b>تابع تقدمك الأكاديمي واحتفظ ببياناتك على جهازك.</div></aside>
+<main><header class="topbar"><div><div class="eyebrow">مساحتك الأكاديمية</div><h1 id="pageTitle">لوحة التحكم</h1></div><div class="actions"><button class="iconbtn" id="themeBtn">☾</button><button class="iconbtn" id="printBtn">⎙</button></div></header>
+<section class="page active" id="dashboard"><div class="welcome"><div><h2>أهلًا بك في رحلتك نحو التفوق 👋</h2><p>أدخل درجاتك، راقب تقدمك، وخطط للخطوة القادمة.</p></div><span>🎓</span></div>
+<div class="stats"><div class="stat"><div class="stathead">المعدل الفصلي</div><div class="statvalue" id="statGpa">—</div><div class="sub" id="statStatus">أدخل درجاتك لحساب المعدل</div></div><div class="stat"><div class="stathead">عدد المواد</div><div class="statvalue" id="statCourses">0</div><div class="sub">المواد المسجلة</div></div><div class="stat"><div class="stathead">إجمالي الساعات</div><div class="statvalue" id="statHours">0</div><div class="sub">الساعات المعتمدة</div></div><div class="stat"><div class="stathead">النسبة المئوية</div><div class="statvalue" id="statPercent">—</div><div class="sub">من المقياس المختار</div></div></div>
+<div class="columns"><div><div class="panel"><div class="panelhead"><h3>ملخص الأداء</h3><span class="muted small" id="scaleLabel">المقياس: 5</span></div><div class="progress"><div class="ring" id="ring"><span id="ringValue">0%</span></div><div><b id="performanceLabel">بانتظار الدرجات</b><p class="muted small" id="performanceText">أدخل درجات المواد لعرض ملخص أدائك.</p><p class="muted small" id="bestCourse"></p></div></div></div>
+<div class="panel"><div class="panelhead"><h3>أداء المواد</h3><span class="muted small">مقارنة الدرجات</span></div><div class="bars" id="courseBars"><div class="empty">ستظهر هنا مقارنة درجات المواد.</div></div></div></div>
+<div><div class="panel"><div class="panelhead"><h3>إعدادات الفصل</h3></div><div class="field"><label>مقياس المعدل</label><select id="scaleSelect"><option value="5">من 5</option><option value="4">من 4</option><option value="100">من 100</option></select></div><p class="notice">يتم حفظ بياناتك تلقائيًا في متصفحك.</p><button class="btn" data-goto="courses" style="width:100%">إدارة المواد ←</button></div><div class="panel"><h3>ملاحظات سريعة</h3><p class="muted small" id="attention">لا توجد ملاحظات بعد.</p></div></div></div></section>
+<section class="page" id="courses"><div class="panel"><div class="panelhead"><div><h3>المواد والدرجات</h3><div class="muted small">أدخل درجة كل مادة وعدد ساعاتها المعتمدة.</div></div><div class="toolbar"><button class="btn secondary" id="importBtn">استيراد CSV</button><input type="file" id="importFile" accept=".csv" class="hidden"><button class="btn secondary" id="exportBtn">تصدير CSV</button></div></div>
+<div style="overflow-x:auto"><table class="course-table"><thead><tr><th>اسم المادة</th><th>الدرجة</th><th>الساعات</th><th></th></tr></thead><tbody id="courseRows"></tbody></table></div><div class="toolbar" style="justify-content:space-between;margin-top:17px"><div class="toolbar"><button class="btn secondary" id="addCourse">＋ إضافة مادة</button><button class="btn secondary" id="clearCourses">مسح الكل</button></div><button class="btn" id="calculateBtn">احسب المعدل</button></div><div id="courseError" class="error"></div><div id="calcResult" class="result muted">أضف موادك ثم اضغط احسب المعدل.</div></div><div class="panel"><h3>طريقة الحساب</h3><p class="muted small">المعدل الفصلي = مجموع (درجة كل مادة × ساعاتها) ÷ مجموع الساعات. تأكد من استخدام نظام الدرجات المعتمد في جامعتك.</p></div></section>
+<section class="page" id="planner"><div class="panel"><div class="panelhead"><div><h3>مخطط الوصول إلى هدفك</h3><div class="muted small">اكتشف المعدل الذي تحتاجه في الساعات القادمة.</div></div><span>🎯</span></div><div class="formgrid"><div class="field"><label>معدلك الحالي</label><input id="currentGpa" type="number" step=".01" placeholder="3.25"></div><div class="field"><label>المعدل المستهدف</label><input id="targetGpa" type="number" step=".01" placeholder="4.00"></div><div class="field"><label>الساعات المنجزة</label><input id="completedHours" type="number" placeholder="60"></div><div class="field"><label>الساعات المتبقية</label><input id="remainingHours" type="number" placeholder="45"></div></div><button class="btn" id="targetBtn" style="margin-top:16px">احسب المعدل المطلوب</button><div id="targetResult" class="result muted">ستظهر النتيجة هنا.</div></div></section>
+<section class="page" id="whatif"><div class="panel"><div class="panelhead"><div><h3>محاكي ماذا لو؟</h3><div class="muted small">جرّب تغيير الدرجات دون المساس بالبيانات الأصلية.</div></div><span>🧪</span></div><div class="bars" id="whatIfRows"></div><button class="btn" id="simulateBtn" style="margin-top:18px">محاكاة المعدل</button><div id="whatIfResult" class="result muted">أدخل درجات افتراضية ثم ابدأ المحاكاة.</div></div></section>
+<footer class="muted small" style="text-align:center;padding:15px">GradeFlow · بياناتك محفوظة محليًا على هذا الجهاز</footer></main></div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let scale=5,courses=[],lastResult=null;const key='gradeflow-v2';
+function save(){localStorage.setItem(key,JSON.stringify({scale,courses}));}
+function load(){try{const x=JSON.parse(localStorage.getItem(key)||'null');if(x&&[4,5,100].includes(+x.scale)&&Array.isArray(x.courses)){scale=+x.scale;courses=x.courses}}catch(e){}}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function renderCourses(){$('#scaleSelect').value=scale;$('#courseRows').innerHTML=courses.map((c,i)=>'<tr><td><input class="name" data-i="'+i+'" data-k="name" value="'+esc(c.name)+'"></td><td><input type="number" min="0" max="'+scale+'" step=".01" data-i="'+i+'" data-k="grade" value="'+(c.grade??'')+'"></td><td><input type="number" min=".5" max="30" step=".5" data-i="'+i+'" data-k="weight" value="'+(c.weight??3)+'"></td><td><button class="remove" data-remove="'+i+'">×</button></td></tr>').join('')||'<tr><td colspan="4" class="empty">لا توجد مواد. أضف أول مادة للبدء.</td></tr>';renderWhatIf();}
+function renderWhatIf(){$('#whatIfRows').innerHTML=courses.map((c,i)=>'<div class="barrow"><span>'+esc(c.name||('مادة '+(i+1)))+'</span><input class="siminput" type="number" min="0" max="'+scale+'" step=".01" data-sim="'+i+'" value="'+(c.grade??'')+'" placeholder="درجة متوقعة"><span class="muted">'+scale+'</span></div>').join('')||'<div class="empty">أضف المواد أولًا.</div>';}
+function addCourse(){if(courses.length>=30){$('#courseError').textContent='الحد الأقصى 30 مادة.';return;}courses.push({name:'',grade:'',weight:3});save();renderCourses();}
+async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error||'حدث خطأ');return j;}
+function dashboard(r){lastResult=r;$('#statGpa').textContent=r.gpa+'/'+scale;$('#statStatus').textContent=r.status.emoji+' '+r.status.label;$('#statCourses').textContent=r.courses.length;$('#statHours').textContent=r.total_hours;$('#statPercent').textContent=r.percent+'%';$('#scaleLabel').textContent='المقياس: '+scale;$('#ringValue').textContent=r.percent+'%';$('#ring').style.setProperty('--p',r.percent);$('#performanceLabel').textContent=r.status.label;$('#performanceText').textContent='عدد المواد '+r.courses.length+' · الساعات '+r.total_hours;$('#bestCourse').textContent='أعلى مادة: '+r.best_course;$('#courseBars').innerHTML=r.courses.slice().sort((a,b)=>b.grade-a.grade).map(c=>'<div class="barrow"><span>'+esc(c.name)+'</span><div class="track"><div class="fill" style="width:'+Math.max(0,Math.min(100,c.grade/scale*100))+'%"></div></div><b>'+c.grade+'</b></div>').join('');$('#attention').textContent=r.needs_attention.length?'مواد تحتاج مراجعة: '+r.needs_attention.join('، '):'لا توجد مواد دون 60% حسب المقياس المختار.';$('#calcResult').innerHTML='المعدل المحسوب: <strong>'+r.gpa+' / '+scale+'</strong> · '+r.status.label+' · '+r.percent+'%';}
+function showPage(id){$$('.page').forEach(p=>p.classList.toggle('active',p.id===id));$$('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===id));$('#pageTitle').textContent=({dashboard:'لوحة التحكم',courses:'المواد والدرجات',planner:'مخطط الهدف',whatif:'محاكي ماذا لو؟'})[id];if(id==='whatif')renderWhatIf();}
+$$('.nav button').forEach(b=>b.onclick=()=>showPage(b.dataset.page));$$('[data-goto]').forEach(b=>b.onclick=()=>showPage(b.dataset.goto));
+$('#scaleSelect').onchange=e=>{scale=+e.target.value;save();renderCourses();lastResult=null;$('#calcResult').textContent='تغير المقياس. أعد حساب المعدل.';};
+$('#addCourse').onclick=addCourse;$('#courseRows').addEventListener('input',e=>{const i=+e.target.dataset.i,k=e.target.dataset.k;if(k&&courses[i]){courses[i][k]=e.target.value;save();renderWhatIf();}});
+$('#courseRows').addEventListener('click',e=>{if(e.target.dataset.remove!==undefined){courses.splice(+e.target.dataset.remove,1);save();renderCourses();}});
+$('#clearCourses').onclick=()=>{if(confirm('هل تريد حذف جميع المواد؟')){courses=[];lastResult=null;save();renderCourses();$('#calcResult').textContent='تم مسح المواد.';}};
+$('#calculateBtn').onclick=async()=>{try{const r=await post('/api/calculate',{scale,courses});$('#courseError').textContent='';dashboard(r);}catch(e){$('#courseError').textContent=e.message;}};
+$('#targetBtn').onclick=async()=>{try{const r=await post('/api/target',{scale,current_gpa:$('#currentGpa').value,target_gpa:$('#targetGpa').value,completed_hours:$('#completedHours').value,remaining_hours:$('#remainingHours').value});$('#targetResult').innerHTML=r.already?'لقد وصلت إلى هدفك بالفعل 🎉':r.possible?'تحتاج إلى معدل <strong>'+r.required+' / '+scale+'</strong> في الساعات المتبقية.':'الهدف غير ممكن حسابيًا؛ تحتاج إلى '+r.required+' وهو أعلى من الحد '+scale+'.';}catch(e){$('#targetResult').textContent=e.message;}};
+$('#simulateBtn').onclick=async()=>{try{const changes=$$('[data-sim]').filter(x=>x.value!=='').map(x=>({index:+x.dataset.sim,grade:x.value}));const r=await post('/api/what-if',{scale,courses,changes});$('#whatIfResult').innerHTML='المعدل الحالي <strong>'+r.current_gpa+'</strong> ← المتوقع <strong>'+r.projected_gpa+'</strong><br><span class="muted">التغيير: '+(r.difference>0?'+':'')+r.difference+'</span>';}catch(e){$('#whatIfResult').textContent=e.message;}};
+$('#exportBtn').onclick=()=>{const rows=[['اسم المادة','الدرجة','الساعات'],...courses.map(c=>[c.name,c.grade,c.weight])];const csv='\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='gradeflow-courses.csv';a.click();URL.revokeObjectURL(a.href);};
+$('#importBtn').onclick=()=>$('#importFile').click();$('#importFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const lines=(await f.text()).replace(/^\uFEFF/,'').trim().split(/\r?\n/).slice(1);const parsed=lines.map(line=>{const v=line.split(',').map(x=>x.trim().replace(/^"|"$/g,''));return {name:v[0],grade:v[1],weight:v[2]};}).filter(x=>x.name);if(!parsed.length)throw Error('لم يتم العثور على بيانات صالحة.');courses=parsed.slice(0,30);save();renderCourses();}catch(err){$('#courseError').textContent=err.message;}e.target.value='';};
+$('#themeBtn').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('gradeflow-theme',document.body.classList.contains('dark')?'dark':'light');};$('#printBtn').onclick=()=>window.print();
+load();if(localStorage.getItem('gradeflow-theme')==='dark')document.body.classList.add('dark');if(!courses.length)courses=[{name:'البرمجة',grade:'',weight:3},{name:'قواعد البيانات',grade:'',weight:3},{name:'الرياضيات',grade:'',weight:2}];renderCourses();save();
+</script></body></html>"""
 
 if __name__ == "__main__":
     app.run(debug=False)
