@@ -128,8 +128,6 @@ PAGE = r"""<!doctype html>
 <meta name="theme-color" content="#171c32"><title>GradeFlow | إدارة المعدل</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#f4f6fb;--surface:#fff;--surface2:#f8fafc;--ink:#172033;--muted:#7b8497;--line:#e7eaf1;--primary:#6558e8;--shadow:0 12px 35px #1c274610}
@@ -185,7 +183,7 @@ $('#importBtn').onclick=()=>$('#importFile').click();$('#importFile').onchange=a
 $('#themeBtn').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('gradeflow-theme',document.body.classList.contains('dark')?'dark':'light');};$('#printBtn').onclick=()=>window.print();
 load();if(localStorage.getItem('gradeflow-theme')==='dark')document.body.classList.add('dark');if(!courses.length)courses=[{name:'البرمجة',grade:'',weight:3},{name:'قواعد البيانات',grade:'',weight:3},{name:'الرياضيات',grade:'',weight:2}];renderCourses();save();renderSemesters();
 
-function semesterGpa(item){const valid=(item.courses||[]).filter(c=>c.grade!==''&&c.grade!==null&&Number.isFinite(Number(c.grade))&&Number(c.weight)>0);if(!valid.length)return null;const hours=valid.reduce((a,c)=>a+Number(c.weight),0);return {gpa:valid.reduce((a,c)=>a+Number(c.grade)*Number(c.weight),0)/hours,hours,count:valid.length};}
+function semesterGpa(item){const valid=(item.courses||[]).filter(c=>c.grade!==''&&c.grade!==null&&Number.isFinite(Number(c.grade))&&Number(c.weight)>0);if(!valid.length||valid.length!==(item.courses||[]).length)return null;const hours=valid.reduce((a,c)=>a+Number(c.weight),0);return {gpa:valid.reduce((a,c)=>a+Number(c.grade)*Number(c.weight),0)/hours,hours,count:valid.length};}
 function renderSemesters(){const sel=$('#semesterSelect');if(!sel)return;sel.innerHTML=semesters.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('');sel.value=activeSemesterId;$('#semesterRows').innerHTML=semesters.map(x=>{const r=semesterGpa(x);return '<tr><td>'+esc(x.name)+'</td><td>'+(r?r.gpa.toFixed(2)+' / '+x.scale:'—')+'</td><td>'+(r?r.hours:'—')+'</td><td>'+(r?r.count:0)+'</td></tr>';}).join('')||'<tr><td colspan="4" class="empty">لا توجد فصول محفوظة.</td></tr>';if(typeof Chart!=='undefined'){if(semesterChart)semesterChart.destroy();const data=semesters.map(x=>({label:x.name,value:semesterGpa(x)?.gpa??0,scale:x.scale}));semesterChart=new Chart($('#semesterChart'),{type:'bar',data:{labels:data.map(x=>x.label),datasets:[{label:'المعدل الفصلي',data:data.map(x=>x.value),backgroundColor:'#7568ed',borderRadius:8}]},options:{responsive:true,maintainAspectRatio:false,scales:{y:{beginAtZero:true,suggestedMax:Math.max(5,...data.map(x=>x.scale))}},plugins:{legend:{display:false}}}});}}
 function switchSemester(id){const next=semesters.find(x=>x.id===id);if(!next)return;activeSemesterId=next.id;scale=+next.scale;courses=JSON.parse(JSON.stringify(next.courses||[]));lastResult=null;localStorage.setItem(key,JSON.stringify({scale,courses}));renderCourses();renderSemesters();$('#calcResult').textContent='تم فتح '+next.name+'. احسب المعدل لعرض النتائج.';}
 $('#semesterSelect').onchange=e=>switchSemester(e.target.value);
