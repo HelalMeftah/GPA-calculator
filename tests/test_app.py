@@ -5,6 +5,19 @@ class GpaCalculatorTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
 
+    def test_health_endpoint(self):
+        response = self.client.get("/api/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["status"], "ok")
+
+    def test_cumulative_gpa(self):
+        response = self.client.post("/api/cumulative", json={
+            "scale": 5, "previous_gpa": 3, "previous_hours": 30,
+            "semester_gpa": 4, "semester_hours": 30
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["gpa"], 3.5)
+
     def test_weighted_average(self):
         result = calculate_gpa(5, [
             {"name": "Math", "grade": 4, "weight": 3},
