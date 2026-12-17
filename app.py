@@ -86,6 +86,29 @@ def api_cumulative():
     except (ValueError, TypeError) as exc:
         return jsonify(error=str(exc)), 400
 
+
+@app.post("/api/final-grade")
+def api_final_grade():
+    data = request.get_json(silent=True) or {}
+    try:
+        earned = number(data.get("coursework_earned"), "درجة أعمال السنة")
+        final_max = number(data.get("final_max"), "الدرجة القصوى للاختبار النهائي")
+        target = number(data.get("target_total"), "الدرجة النهائية المستهدفة")
+        if not 0 <= earned <= 100:
+            raise ValueError("درجة أعمال السنة يجب أن تكون بين 0 و100.")
+        if not 0 < final_max <= 100:
+            raise ValueError("درجة الاختبار النهائي يجب أن تكون أكبر من صفر ولا تتجاوز 100.")
+        if not 0 <= target <= 100:
+            raise ValueError("الدرجة المستهدفة يجب أن تكون بين 0 و100.")
+        required = target - earned
+        return jsonify(required=round(max(0, required), 2),
+                       required_percent=round(max(0, required) / final_max * 100, 1),
+                       possible=required <= final_max,
+                       already=required <= 0, final_max=final_max,
+                       remaining=round(final_max - max(0, required), 2))
+    except (ValueError, TypeError) as exc:
+        return jsonify(error=str(exc)), 400
+
 @app.post("/api/target")
 def api_target():
     data = request.get_json(silent=True) or {}
@@ -149,7 +172,11 @@ main{padding:30px clamp(15px,4vw,48px);max-width:1450px;width:100%;margin:auto}.
 <div><div class="panel"><div class="panelhead"><h3>إعدادات الفصل</h3></div><div class="field"><label>مقياس المعدل</label><select id="scaleSelect"><option value="5">من 5</option><option value="4">من 4</option><option value="100">من 100</option></select></div><p class="notice">يتم حفظ بياناتك تلقائيًا في متصفحك.</p><button class="btn" data-goto="courses" style="width:100%">إدارة المواد ←</button></div><div class="panel"><h3>ملاحظات سريعة</h3><p class="muted small" id="attention">لا توجد ملاحظات بعد.</p></div></div></div></section>
 <section class="page" id="courses"><div class="panel"><div class="panelhead"><div><h3>المواد والدرجات</h3><div class="muted small">أدخل درجة كل مادة وعدد ساعاتها المعتمدة.</div></div><div class="toolbar"><button class="btn secondary" id="importBtn">استيراد CSV</button><input type="file" id="importFile" accept=".csv" class="hidden"><button class="btn secondary" id="exportBtn">تصدير CSV</button></div></div>
 <div style="overflow-x:auto"><table class="course-table"><thead><tr><th>اسم المادة (عربي)</th><th>English name</th><th>الدرجة</th><th>الساعات</th><th></th></tr></thead><tbody id="courseRows"></tbody></table></div><div class="toolbar" style="justify-content:space-between;margin-top:17px"><div class="toolbar"><button class="btn secondary" id="addCourse">＋ إضافة مادة</button><button class="btn secondary" id="clearCourses">مسح الكل</button></div><button class="btn" id="calculateBtn">احسب المعدل</button></div><div id="courseError" class="error"></div><div id="calcResult" class="result muted">أضف موادك ثم اضغط احسب المعدل.</div></div><div class="panel"><h3>طريقة الحساب</h3><p class="muted small">المعدل الفصلي = مجموع (درجة كل مادة × ساعاتها) ÷ مجموع الساعات. تأكد من استخدام نظام الدرجات المعتمد في جامعتك.</p></div></section>
-<section class="page" id="planner"><div class="panel"><div class="panelhead"><div><h3>مخطط الوصول إلى هدفك</h3><div class="muted small">اكتشف المعدل الذي تحتاجه في الساعات القادمة.</div></div><span>🎯</span></div><div class="formgrid"><div class="field"><label>معدلك الحالي</label><input id="currentGpa" type="number" step=".01" placeholder="3.25"></div><div class="field"><label>المعدل المستهدف</label><input id="targetGpa" type="number" step=".01" placeholder="4.00"></div><div class="field"><label>الساعات المنجزة</label><input id="completedHours" type="number" placeholder="60"></div><div class="field"><label>الساعات المتبقية</label><input id="remainingHours" type="number" placeholder="45"></div></div><button class="btn" id="targetBtn" style="margin-top:16px">احسب المعدل المطلوب</button><div id="targetResult" class="result muted">ستظهر النتيجة هنا.</div></div></section>
+<section class="page" id="planner"><div class="panel"><div class="panelhead"><div><h3>مخطط الوصول إلى هدفك</h3><div class="muted small">اكتشف المعدل الذي تحتاجه في الساعات القادمة.</div></div><span>🎯</span></div><div class="formgrid"><div class="field"><label>معدلك الحالي</label><input id="currentGpa" type="number" step=".01" placeholder="3.25"></div><div class="field"><label>المعدل المستهدف</label><input id="targetGpa" type="number" step=".01" placeholder="4.00"></div><div class="field"><label>الساعات المنجزة</label><input id="completedHours" type="number" placeholder="60"></div><div class="field"><label>الساعات المتبقية</label><input id="remainingHours" type="number" placeholder="45"></div></div><button class="btn" id="targetBtn" style="margin-top:16px">احسب المعدل المطلوب</button><div id="targetResult" class="result muted">ستظهر النتيجة هنا.</div></div>
+<div class="panel"><div class="panelhead"><div><h3>حاسبة درجة الاختبار النهائي</h3><div class="muted small">اعرف كم تحتاج في النهائي لتحقيق التقدير الذي تطمح إليه في المادة.</div></div><span>📝</span></div>
+<div class="formgrid"><div class="field"><label>درجتك الحالية في أعمال السنة (من 100)</label><input id="courseworkEarned" type="number" min="0" max="100" step=".01" placeholder="مثال: 32"></div><div class="field"><label>الدرجة القصوى للاختبار النهائي</label><input id="finalMax" type="number" min=".01" max="100" step=".01" placeholder="مثال: 60"></div><div class="field"><label>الدرجة النهائية التي تريدها (من 100)</label><input id="targetTotal" type="number" min="0" max="100" step=".01" placeholder="مثال: 90"></div></div>
+<button class="btn" id="finalGradeBtn" style="margin-top:16px">احسب الدرجة المطلوبة</button><div id="finalGradeResult" class="result muted">أدخل درجاتك لمعرفة المطلوب في الاختبار النهائي.</div><p class="notice">أدخل درجة أعمال السنة والدرجة القصوى للنهائي والدرجة الإجمالية المستهدفة. تأكد أن توزيع الدرجات مطابق لنظام مادتك.</p></div>
+</section>
 <section class="page" id="semesters">
 <div class="panel"><div class="panelhead"><div><h3>إدارة الفصول الدراسية</h3><div class="muted small">احفظ كل فصل مستقلًا وانتقل بين الفصول للمقارنة.</div></div><span>📚</span></div>
 <div class="semester-tools"><div class="field"><label>الفصل النشط</label><select id="semesterSelect"></select></div><div class="field"><label>اسم الفصل الجديد</label><input id="newSemesterName" placeholder="مثال: الفصل الأول 2026"></div><button class="btn" id="createSemesterBtn">＋ إنشاء فصل</button></div><p class="notice" id="semesterStatus">تُحفظ الفصول داخل المتصفح الحالي.</p></div>
@@ -194,6 +221,9 @@ $('#excelBtn').onclick=()=>{if(typeof XLSX==='undefined'){alert('تعذر تحم
 $('#pdfBtn').onclick=()=>{const r=semesterGpa({courses,scale});const title=semesters.find(x=>x.id===activeSemesterId)?.name||'الفصل الحالي';const rows=courses.map(c=>'<tr><td>'+esc(c.name||'')+'</td><td>'+esc(c.name_en||'')+'</td><td>'+esc(c.grade??'')+'</td><td>'+esc(c.weight??'')+'</td></tr>').join('');const w=window.open('','_blank');if(!w){$('#reportStatus').textContent='اسمح بالنوافذ المنبثقة لإنشاء التقرير.';return;}w.document.write('<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>تقرير GradeFlow</title><style>body{font-family:Arial,sans-serif;padding:28px;color:#172033}h1{color:#5145c9}table{width:100%;border-collapse:collapse;margin-top:24px}th,td{border:1px solid #ddd;padding:10px;text-align:right}th{background:#f1efff}.summary{margin-top:18px;padding:12px;background:#f6f5ff}@media print{button{display:none}}</style><h1>GradeFlow - التقرير الأكاديمي</h1><h2>'+esc(title)+'</h2><div class="summary">المعدل: '+(r?r.gpa.toFixed(2)+' / '+scale:'لم يُحسب بعد')+' | الساعات: '+(r?r.hours:0)+' | عدد المواد: '+(r?r.count:0)+'</div><table><thead><tr><th>اسم المادة</th><th>English name</th><th>الدرجة</th><th>الساعات</th></tr></thead><tbody>'+rows+'</tbody></table><p>تم إنشاء التقرير بواسطة GradeFlow.</p><script>window.onload=()=>window.print();<\/script></html>');w.document.close();$('#reportStatus').textContent='تم فتح تقرير الطباعة؛ اختر Save as PDF من نافذة الطباعة.';};
 $('#backupBtn').onclick=()=>downloadBlob(new Blob([JSON.stringify({version:1,activeSemesterId,semesters,scale,courses},null,2)],{type:'application/json'}),'GradeFlow-backup.json');
 $('#restoreFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const data=JSON.parse(await file.text());if(!Array.isArray(data.semesters)||!data.semesters.every(x=>x&&typeof x.name==='string'&&[4,5,100].includes(+x.scale)&&Array.isArray(x.courses)))throw Error('ملف النسخة الاحتياطية غير صالح.');semesters=data.semesters;activeSemesterId=data.activeSemesterId||semesters[0]?.id;const active=semesters.find(x=>x.id===activeSemesterId)||semesters[0];if(!active)throw Error('لا توجد فصول داخل الملف.');activeSemesterId=active.id;scale=+active.scale;courses=active.courses;localStorage.setItem(semesterKey,JSON.stringify(semesters));localStorage.setItem(key,JSON.stringify({scale,courses}));renderCourses();renderSemesters();$('#reportStatus').textContent='تمت استعادة النسخة الاحتياطية بنجاح.';}catch(err){$('#reportStatus').textContent=err.message;}e.target.value='';};
+
+
+$('#finalGradeBtn').onclick=async()=>{try{const r=await post('/api/final-grade',{coursework_earned:$('#courseworkEarned').value,final_max:$('#finalMax').value,target_total:$('#targetTotal').value});let message;if(r.already){message='لقد حققت الدرجة المستهدفة بالفعل حتى قبل الاختبار النهائي 🎉';}else if(!r.possible){message='الهدف غير ممكن؛ تحتاج إلى '+r.required+' من '+r.final_max+'، أي '+r.required_percent+'% في النهائي.';}else{message='تحتاج إلى <strong>'+r.required+' من '+r.final_max+'</strong> في الاختبار النهائي ('+r.required_percent+'%) لتحقيق الدرجة المستهدفة.';}$('#finalGradeResult').innerHTML=message;}catch(e){$('#finalGradeResult').textContent=e.message;}};
 
 </script></body></html>"""
 
