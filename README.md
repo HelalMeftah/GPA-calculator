@@ -36,3 +36,10 @@ Chart.js powers the semester comparison chart; SheetJS creates Excel files. PDF 
     python -m unittest discover -s tests -v
 
 Data is stored in browser local storage. It is not uploaded to a database or synced automatically across devices. Use the JSON backup/restore feature to transfer data manually.
+
+
+## Final exam grade planner
+
+The planner estimates the score needed on a final exam to reach a target overall course grade. Enter coursework points already earned, the final exam's maximum points, and the desired overall grade (all on a 100-point course scale). The result indicates whether the target is mathematically achievable.
+
+API: `POST /api/final-grade` with `coursework_earned`, `final_max`, and `target_total`.
