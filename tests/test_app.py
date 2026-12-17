@@ -38,6 +38,27 @@ class GpaCalculatorTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["required"], 5)
 
+    def test_final_exam_grade_required(self):
+        response = self.client.post("/api/final-grade", json={
+            "coursework_earned": 32, "final_max": 60, "target_total": 90
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["required"], 58)
+        self.assertTrue(response.get_json()["possible"])
+
+    def test_final_exam_target_can_be_impossible(self):
+        response = self.client.post("/api/final-grade", json={
+            "coursework_earned": 20, "final_max": 40, "target_total": 90
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.get_json()["possible"])
+
+    def test_final_exam_rejects_invalid_values(self):
+        response = self.client.post("/api/final-grade", json={
+            "coursework_earned": 110, "final_max": 60, "target_total": 90
+        })
+        self.assertEqual(response.status_code, 400)
+
     def test_what_if_projection(self):
         response = self.client.post("/api/what-if", json={
             "scale": 5,
