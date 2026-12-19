@@ -59,6 +59,29 @@ class GpaCalculatorTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 400)
 
+    def test_rejects_non_finite_grade(self):
+        with self.assertRaises(ValueError):
+            calculate_gpa(5, [{"name": "Math", "grade": float("nan"), "weight": 3}])
+
+    def test_rejects_zero_course_hours(self):
+        with self.assertRaises(ValueError):
+            calculate_gpa(5, [{"name": "Math", "grade": 4, "weight": 0}])
+
+    def test_calculate_endpoint_rejects_too_many_courses(self):
+        response = self.client.post("/api/calculate", json={
+            "scale": 5,
+            "courses": [{"name": f"Course {i}", "grade": 4, "weight": 3}
+                        for i in range(31)]
+        })
+        self.assertEqual(response.status_code, 400)
+
+    def test_target_endpoint_rejects_invalid_scale(self):
+        response = self.client.post("/api/target", json={
+            "scale": 10, "current_gpa": 3, "completed_hours": 30,
+            "target_gpa": 4, "remaining_hours": 30
+        })
+        self.assertEqual(response.status_code, 400)
+
     def test_what_if_projection(self):
         response = self.client.post("/api/what-if", json={
             "scale": 5,
